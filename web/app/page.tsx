@@ -1,69 +1,128 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import Link from "next/link";
+import { keccak256, toBytes } from "viem";
+import {
+  useAccount,
+  useConnect,
+  useDisconnect,
+  useReadContract,
+  useSwitchChain,
+} from "wagmi";
+import { injected } from "wagmi/connectors";
+import { contrato, chainIdContrato } from "@/lib/contrato";
+
+// O mesmo calculo que o contrato faz: keccak256("BANCO_ROLE")
+const BANCO_ROLE = keccak256(toBytes("BANCO_ROLE"));
+
+// Mesma ordem do enum no contrato: { Nenhum, Marisqueira, Comerciante }
+const MARISQUEIRA = 1;
+const COMERCIANTE = 2;
+
+export default function Inicio() {
+  const { address, isConnected, chainId } = useAccount();
+  const { connect, isPending } = useConnect();
+  const { disconnect } = useDisconnect();
+  const { switchChain } = useSwitchChain();
+
+  // Leitura 1: esta conta tem o papel de banco?
+  const { data: ehBanco } = useReadContract({
+    ...contrato,
+    chainId: chainIdContrato,
+    functionName: "hasRole",
+    args: [BANCO_ROLE, address],
+    query: { enabled: !!address },
+  });
+
+  // Leitura 2: que tipo de membro esta conta e? (0, 1 ou 2)
+  const { data: tipo } = useReadContract({
+    ...contrato,
+    chainId: chainIdContrato,
+    functionName: "tipoMembro",
+    args: [address],
+    query: { enabled: !!address },
+  });
+
+  // Leitura 3: esta conta esta suspensa?
+  const { data: suspenso } = useReadContract({
+    ...contrato,
+    chainId: chainIdContrato,
+    functionName: "suspenso",
+    args: [address],
+    query: { enabled: !!address },
+  });
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+    <main className="mx-auto flex max-w-md flex-col items-center gap-6 p-8 text-center">
+      <h1 className="text-3xl font-bold">Sururote Digital</h1>
+      <p>A moeda social do Vergel do Lago, na blockchain.</p>
+
+      {!isConnected ? (
+        <button
+          className="rounded-xl bg-green-700 px-6 py-3 text-lg font-semibold text-white disabled:opacity-50"
+          disabled={isPending}
+          onClick={() => connect({ connector: injected() })}
+        >
+          {isPending ? "Abrindo a MetaMask..." : "Conectar carteira"}
+        </button>
+      ) : chainId !== chainIdContrato ? (
+        <>
+          <p>A MetaMask está em outra rede.</p>
+          <button
+            className="rounded-xl bg-green-700 px-6 py-3 text-white"
+            onClick={() => switchChain({ chainId: chainIdContrato })}
           >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+            Trocar para a rede do contrato
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="break-all text-sm opacity-70">Conectada: {address}</p>
+          <Papel ehBanco={ehBanco as boolean | undefined} tipo={tipo} suspenso={suspenso as boolean | undefined} />
+          <button className="text-sm underline" onClick={() => disconnect()}>
+            Desconectar
+          </button>
+        </>
+      )}
+
+      <Link href="/transparencia" className="underline">
+        Ver a página de transparência
+      </Link>
+    </main>
+  );
+}
+
+function Papel({
+  ehBanco,
+  tipo,
+  suspenso,
+}: {
+  ehBanco: boolean | undefined;
+  tipo: unknown;
+  suspenso: boolean | undefined;
+}) {
+  // Ainda esperando o contrato responder
+  if (ehBanco === undefined || tipo === undefined) return <p>Carregando...</p>;
+
+  if (ehBanco) return <Cartao titulo="Banco comunitário" href="/banco" />;
+  if (suspenso) return <p>Sua conta está suspensa. Procure o banco comunitário.</p>;
+  if (Number(tipo) === MARISQUEIRA) return <Cartao titulo="Marisqueira" href="/marisqueira" />;
+  if (Number(tipo) === COMERCIANTE) return <Cartao titulo="Comerciante" href="/comerciante" />;
+
+  return <p>Você não faz parte da comunidade.</p>;
+}
+
+function Cartao({ titulo, href }: { titulo: string; href: string }) {
+  return (
+    <div className="w-full rounded-xl border p-4">
+      <p className="text-sm opacity-70">Você entrou como</p>
+      <p className="text-2xl font-bold">{titulo}</p>
+      <Link
+        href={href}
+        className="mt-3 inline-block rounded-xl bg-green-700 px-6 py-3 font-semibold text-white"
+      >
+        Abrir meu painel
+      </Link>
     </div>
   );
 }
