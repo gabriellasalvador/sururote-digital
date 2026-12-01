@@ -181,6 +181,12 @@
           "internalType": "uint256",
           "name": "mes",
           "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "string",
+          "name": "comprovante",
+          "type": "string"
         }
       ],
       "name": "EntregaRegistrada",
@@ -228,6 +234,25 @@
       "anonymous": false,
       "inputs": [
         {
+          "indexed": true,
+          "internalType": "uint256",
+          "name": "id",
+          "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "hashComprovante",
+          "type": "bytes32"
+        }
+      ],
+      "name": "PagamentoRegistrado",
+      "type": "event"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
           "indexed": false,
           "internalType": "uint256",
           "name": "precoPorKg",
@@ -252,6 +277,12 @@
     {
       "anonymous": false,
       "inputs": [
+        {
+          "indexed": true,
+          "internalType": "uint256",
+          "name": "id",
+          "type": "uint256"
+        },
         {
           "indexed": true,
           "internalType": "address",
@@ -693,9 +724,32 @@
           "internalType": "uint256",
           "name": "kg",
           "type": "uint256"
+        },
+        {
+          "internalType": "string",
+          "name": "comprovante",
+          "type": "string"
         }
       ],
       "name": "registrarEntrega",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "uint256",
+          "name": "id",
+          "type": "uint256"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "hashComprovante",
+          "type": "bytes32"
+        }
+      ],
+      "name": "registrarPagamento",
       "outputs": [],
       "stateMutability": "nonpayable",
       "type": "function"
@@ -727,8 +781,53 @@
         }
       ],
       "name": "resgatar",
-      "outputs": [],
+      "outputs": [
+        {
+          "internalType": "uint256",
+          "name": "id",
+          "type": "uint256"
+        }
+      ],
       "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
+      "name": "resgates",
+      "outputs": [
+        {
+          "internalType": "address",
+          "name": "comerciante",
+          "type": "address"
+        },
+        {
+          "internalType": "uint256",
+          "name": "valor",
+          "type": "uint256"
+        },
+        {
+          "internalType": "uint256",
+          "name": "liquido",
+          "type": "uint256"
+        },
+        {
+          "internalType": "bool",
+          "name": "pago",
+          "type": "bool"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "hashComprovantePix",
+          "type": "bytes32"
+        }
+      ],
+      "stateMutability": "view",
       "type": "function"
     },
     {
@@ -861,6 +960,19 @@
     {
       "inputs": [],
       "name": "totalResgatado",
+      "outputs": [
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "totalResgates",
       "outputs": [
         {
           "internalType": "uint256",
