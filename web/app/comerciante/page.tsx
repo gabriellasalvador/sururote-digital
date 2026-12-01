@@ -22,6 +22,9 @@ const DEZ_MIL = BigInt(10000);
 const eventoTransfer = parseAbiItem(
   "event Transfer(address indexed from, address indexed to, uint256 value)"
 );
+const eventoResgate = parseAbiItem(
+  "event Resgatado(address indexed comerciante, uint256 valor, uint256 liquido, uint256 taxa)"
+);
 
 // 1050 -> "10,50"
 function formatar(unidades: bigint | undefined) {
@@ -44,6 +47,7 @@ function curto(endereco: string) {
 }
 
 type Pagamento = { de: string; valor: bigint };
+type Resgate = { valor: bigint; liquido: bigint; taxa: bigint };
 
 export default function PainelComerciante() {
   const { address, isConnected, chainId } = useAccount();
@@ -52,6 +56,9 @@ export default function PainelComerciante() {
   const cliente = usePublicClient({ chainId: chainIdContrato });
   const [valorTexto, setValorTexto] = useState("");
   const [pagamentos, setPagamentos] = useState<Pagamento[]>([]);
+  const [resgates, setResgates] = useState<Resgate[]>([]);
+  // Guarda o resgate que foi enviado, para mostrar na mensagem de sucesso
+  const [pedido, setPedido] = useState<Resgate | null>(null);
 
   const { data: tipo } = useReadContract({
     ...contrato,
@@ -79,7 +86,7 @@ export default function PainelComerciante() {
     chainId: chainIdContrato,
   });
 
-  // Pagamentos recebidos = eventos Transfer para esta conta
+  // Historico: pagamentos recebidos (Transfer) e resgates feitos (Resgatado)
   useEffect(() => {
     const c = cliente;
     if (!c || !address) return;
@@ -87,6 +94,18 @@ export default function PainelComerciante() {
       .then((logs) =>
         setPagamentos(
           logs.map((l) => ({ de: l.args.from ?? "", valor: l.args.value ?? ZERO })).reverse()
+        )
+      );
+    c.getLogs({ address: contrato.address, event: eventoResgate, args: { comerciante: address }, fromBlock: ZERO })
+      .then((logs) =>
+        setResgates(
+          logs
+            .map((l) => ({
+              valor: l.args.valor ?? ZERO,
+              liquido: l.args.liquido ?? ZERO,
+              taxa: l.args.taxa ?? ZERO,
+            }))
+            .reverse()
         )
       );
   }, [cliente, address, confirmado]);
@@ -140,6 +159,7 @@ export default function PainelComerciante() {
 
   function resgatar() {
     if (unidades === null) return;
+    setPedido({ valor: unidades, liquido, taxa });
     writeContract({
       ...contrato,
       chainId: chainIdContrato,
@@ -180,12 +200,30 @@ export default function PainelComerciante() {
         >
           {isPending ? "Confirme na MetaMask..." : confirmando ? "Aguardando o bloco..." : "Resgatar"}
         </button>
-        {confirmado && (
-          <p className="text-sm text-green-600">
-            Resgate registrado! O banco paga o valor em reais por fora da blockchain (PIX).
+        {confirmado && pedido && (
+          <p className="rounded bg-green-600/15 p-3 text-sm text-green-600">
+            Resgate de <strong>{formatar(pedido.valor)} SURU</strong> registrado!
+            O banco paga <strong>R$ {formatar(pedido.liquido)}</strong> via PIX
+            (taxa de {formatar(pedido.taxa)} SURU).
           </p>
         )}
         {error && <p className="text-sm text-red-600">{mensagemErro(error)}</p>}
+      </section>
+
+      <section className="space-y-2 rounded-lg border p-4">
+        <h2 className="text-lg font-semibold">Meus resgates</h2>
+        {resgates.length === 0 ? (
+          <p className="text-sm opacity-70">Nenhum resgate ainda.</p>
+        ) : (
+          <ul className="space-y-1">
+            {resgates.map((r, i) => (
+              <li key={i} className="flex justify-between text-sm">
+                <span>{formatar(r.valor)} SURU resgatados</span>
+                <span>→ R$ {formatar(r.liquido)} via PIX</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="space-y-2 rounded-lg border p-4">
