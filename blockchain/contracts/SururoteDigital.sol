@@ -9,11 +9,22 @@ contract SururoteDigital is ERC20, AccessControl {
 
     enum Tipo { Nenhum, Marisqueira, Comerciante }
 
+    // Cada resgate fica guardado ate o banco pagar o PIX
+    struct Resgate {
+        address comerciante;
+        uint256 valor;               // Sururotes queimados
+        uint256 liquido;             // valor em reais que o banco deve pagar
+        bool pago;
+        bytes32 hashComprovantePix;  // SHA-256 do PDF do PIX (o arquivo fica com o banco)
+    }
+
     mapping(address => Tipo) public tipoMembro;
     mapping(address => bool) public suspenso;
 
     // marisqueira => mes => kg entregues naquele mes
     mapping(address => mapping(uint256 => uint256)) public kgNoMes;
+
+    Resgate[] public resgates;          // o ID de um resgate e a posicao dele nesta lista
 
     uint256 public precoPorKg;          // em unidades: 100 = 1 Sururote
     uint256 public limiteMensalKg = 150;
@@ -26,8 +37,10 @@ contract SururoteDigital is ERC20, AccessControl {
 
     event MembroCadastrado(address indexed conta, Tipo tipo);
     event MembroSuspenso(address indexed conta, bool suspenso);
-    event EntregaRegistrada(address indexed marisqueira, uint256 kg, uint256 valor, uint256 mes);
-    event Resgatado(address indexed comerciante, uint256 valor, uint256 liquido, uint256 taxa);
+    // comprovante = CID da foto da pesagem no IPFS
+    event EntregaRegistrada(address indexed marisqueira, uint256 kg, uint256 valor, uint256 mes, string comprovante);
+    event Resgatado(uint256 indexed id, address indexed comerciante, uint256 valor, uint256 liquido, uint256 taxa);
+    event PagamentoRegistrado(uint256 indexed id, bytes32 hashComprovante);
     event ParametrosAtualizados(uint256 precoPorKg, uint256 limiteMensalKg, uint256 taxaResgateBps);
 
     constructor(address banco, uint256 _precoPorKg, uint256 _taxaResgateBps)
@@ -47,6 +60,10 @@ contract SururoteDigital is ERC20, AccessControl {
     // "Mes" aproximado: muda a cada 30 dias
     function mesAtual() public view returns (uint256) {
         return block.timestamp / 30 days;
+    }
+
+    function totalResgates() external view returns (uint256) {
+        return resgates.length;
     }
 
     function cadastrarMembro(address conta, Tipo tipo) external onlyRole(BANCO_ROLE) {
@@ -70,9 +87,12 @@ contract SururoteDigital is ERC20, AccessControl {
         emit ParametrosAtualizados(preco, limiteKg, taxaBps);
     }
 
-    function registrarEntrega(address marisqueira, uint256 kg) external onlyRole(BANCO_ROLE) {
+    function registrarEntrega(address marisqueira, uint256 kg, string calldata comprovante)
+        external onlyRole(BANCO_ROLE)
+    {
         require(tipoMembro[marisqueira] == Tipo.Marisqueira && !suspenso[marisqueira], "marisqueira invalida");
         require(kg > 0, "kg invalido");
+        require(bytes(comprovante).length > 0, "comprovante obrigatorio");
         uint256 mes = mesAtual();
         require(kgNoMes[marisqueira][mes] + kg <= limiteMensalKg, "limite mensal excedido");
 
@@ -81,17 +101,37 @@ contract SururoteDigital is ERC20, AccessControl {
         totalKg += kg;
         totalEmitido += valor;
         _mint(marisqueira, valor);
-        emit EntregaRegistrada(marisqueira, kg, valor, mes);
+        emit EntregaRegistrada(marisqueira, kg, valor, mes, comprovante);
     }
 
-    function resgatar(uint256 valor) external {
+    function resgatar(uint256 valor) external returns (uint256 id) {
         require(tipoMembro[msg.sender] == Tipo.Comerciante && !suspenso[msg.sender], "so comerciante ativo");
         uint256 taxa = (valor * taxaResgateBps) / 10_000;
         uint256 liquido = valor - taxa;   // o banco paga isto em reais
         totalResgatado += valor;
         totalTaxas += taxa;
         _burn(msg.sender, valor);         // reverte se o saldo for insuficiente
-        emit Resgatado(msg.sender, valor, liquido, taxa);
+
+        id = resgates.length;
+        resgates.push(Resgate({
+            comerciante: msg.sender,
+            valor: valor,
+            liquido: liquido,
+            pago: false,
+            hashComprovantePix: bytes32(0)
+        }));
+        emit Resgatado(id, msg.sender, valor, liquido, taxa);
+    }
+
+    // O banco registra que pagou o PIX de um resgate, com o hash do comprovante
+    function registrarPagamento(uint256 id, bytes32 hashComprovante) external onlyRole(BANCO_ROLE) {
+        require(id < resgates.length, "resgate inexistente");
+        Resgate storage r = resgates[id];
+        require(!r.pago, "resgate ja pago");
+        require(hashComprovante != bytes32(0), "comprovante obrigatorio");
+        r.pago = true;
+        r.hashComprovantePix = hashComprovante;
+        emit PagamentoRegistrado(id, hashComprovante);
     }
 
     // Trava: transferencias so entre membros ativos
