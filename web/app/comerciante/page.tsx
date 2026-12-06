@@ -23,7 +23,10 @@ const eventoTransfer = parseAbiItem(
   "event Transfer(address indexed from, address indexed to, uint256 value)"
 );
 const eventoResgate = parseAbiItem(
-  "event Resgatado(address indexed comerciante, uint256 valor, uint256 liquido, uint256 taxa)"
+  "event Resgatado(uint256 indexed id, address indexed comerciante, uint256 valor, uint256 liquido, uint256 taxa)"
+);
+const eventoPagamento = parseAbiItem(
+  "event PagamentoRegistrado(uint256 indexed id, bytes32 hashComprovante)"
 );
 
 // 1050 -> "10,50"
@@ -42,12 +45,13 @@ function paraUnidades(texto: string) {
   return BigInt(Math.round(numero * 100));
 }
 
-function curto(endereco: string) {
-  return `${endereco.slice(0, 6)}…${endereco.slice(-4)}`;
+function curto(texto: string) {
+  return `${texto.slice(0, 6)}…${texto.slice(-4)}`;
 }
 
 type Pagamento = { de: string; valor: bigint };
-type Resgate = { valor: bigint; liquido: bigint; taxa: bigint };
+type Resgate = { id: bigint; valor: bigint; liquido: bigint; hashPix: string | null };
+type Pedido = { valor: bigint; liquido: bigint; taxa: bigint };
 
 export default function PainelComerciante() {
   const { address, isConnected, chainId } = useAccount();
@@ -58,7 +62,7 @@ export default function PainelComerciante() {
   const [pagamentos, setPagamentos] = useState<Pagamento[]>([]);
   const [resgates, setResgates] = useState<Resgate[]>([]);
   // Guarda o resgate que foi enviado, para mostrar na mensagem de sucesso
-  const [pedido, setPedido] = useState<Resgate | null>(null);
+  const [pedido, setPedido] = useState<Pedido | null>(null);
 
   const { data: tipo } = useReadContract({
     ...contrato,
@@ -86,28 +90,46 @@ export default function PainelComerciante() {
     chainId: chainIdContrato,
   });
 
-  // Historico: pagamentos recebidos (Transfer) e resgates feitos (Resgatado)
+  // Historico: pagamentos recebidos, resgates feitos e se o banco ja pagou o PIX
   useEffect(() => {
     const c = cliente;
     if (!c || !address) return;
-    c.getLogs({ address: contrato.address, event: eventoTransfer, args: { to: address }, fromBlock: ZERO })
-      .then((logs) =>
-        setPagamentos(
-          logs.map((l) => ({ de: l.args.from ?? "", valor: l.args.value ?? ZERO })).reverse()
-        )
+    async function carregar() {
+      if (!c || !address) return;
+      const [logsTransfer, logsResgate, logsPagamento] = await Promise.all([
+        c.getLogs({ address: contrato.address, event: eventoTransfer, args: { to: address }, fromBlock: ZERO }),
+        c.getLogs({ address: contrato.address, event: eventoResgate, args: { comerciante: address }, fromBlock: ZERO }),
+        c.getLogs({ address: contrato.address, event: eventoPagamento, fromBlock: ZERO }),
+      ]);
+
+      // id do resgate -> hash do comprovante do PIX
+      const pagos = new Map<string, string>();
+      for (const l of logsPagamento) {
+        if (l.args.id !== undefined && l.args.hashComprovante) {
+          pagos.set(l.args.id.toString(), l.args.hashComprovante);
+        }
+      }
+
+      setPagamentos(
+        logsTransfer.map((l) => ({ de: l.args.from ?? "", valor: l.args.value ?? ZERO })).reverse()
       );
-    c.getLogs({ address: contrato.address, event: eventoResgate, args: { comerciante: address }, fromBlock: ZERO })
-      .then((logs) =>
-        setResgates(
-          logs
-            .map((l) => ({
+      setResgates(
+        logsResgate
+          .map((l) => {
+            const id = l.args.id ?? ZERO;
+            return {
+              id,
               valor: l.args.valor ?? ZERO,
               liquido: l.args.liquido ?? ZERO,
-              taxa: l.args.taxa ?? ZERO,
-            }))
-            .reverse()
-        )
+              hashPix: pagos.get(id.toString()) ?? null,
+            };
+          })
+          .reverse()
       );
+    }
+    carregar();
+    const intervalo = setInterval(carregar, 5000);
+    return () => clearInterval(intervalo);
   }, [cliente, address, confirmado]);
 
   // Depois de um resgate confirmado, atualiza o saldo e limpa o campo
@@ -156,6 +178,7 @@ export default function PainelComerciante() {
   const taxa = unidades === null ? ZERO : (unidades * bps) / DEZ_MIL;
   const liquido = unidades === null ? ZERO : unidades - taxa;
   const semSaldo = unidades !== null && saldoAtual !== undefined && unidades > saldoAtual;
+  const aReceber = resgates.filter((r) => r.hashPix === null).reduce((soma, r) => soma + r.liquido, ZERO);
 
   function resgatar() {
     if (unidades === null) return;
@@ -173,10 +196,16 @@ export default function PainelComerciante() {
       <Link href="/" className="text-sm underline">← Início</Link>
       <h1 className="text-2xl font-bold">Painel do comerciante</h1>
 
-      <section className="rounded-lg border p-4">
-        <p className="text-sm opacity-70">Seu saldo</p>
-        <p className="text-3xl font-bold">{formatar(saldoAtual)} SURU</p>
-      </section>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <section className="rounded-lg border p-4">
+          <p className="text-sm opacity-70">Seu saldo</p>
+          <p className="text-3xl font-bold">{formatar(saldoAtual)} SURU</p>
+        </section>
+        <section className="rounded-lg border p-4">
+          <p className="text-sm opacity-70">PIX a receber do banco</p>
+          <p className="text-3xl font-bold">R$ {formatar(aReceber)}</p>
+        </section>
+      </div>
 
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="text-lg font-semibold">Trocar Sururotes por reais</h2>
@@ -202,9 +231,8 @@ export default function PainelComerciante() {
         </button>
         {confirmado && pedido && (
           <p className="rounded bg-green-600/15 p-3 text-sm text-green-600">
-            Resgate de <strong>{formatar(pedido.valor)} SURU</strong> registrado!
-            O banco paga <strong>R$ {formatar(pedido.liquido)}</strong> via PIX
-            (taxa de {formatar(pedido.taxa)} SURU).
+            Resgate de <strong>{formatar(pedido.valor)} SURU</strong> registrado! Agora é só aguardar o
+            banco pagar <strong>R$ {formatar(pedido.liquido)}</strong> via PIX (taxa de {formatar(pedido.taxa)} SURU).
           </p>
         )}
         {error && <p className="text-sm text-red-600">{mensagemErro(error)}</p>}
@@ -215,11 +243,19 @@ export default function PainelComerciante() {
         {resgates.length === 0 ? (
           <p className="text-sm opacity-70">Nenhum resgate ainda.</p>
         ) : (
-          <ul className="space-y-1">
-            {resgates.map((r, i) => (
-              <li key={i} className="flex justify-between text-sm">
-                <span>{formatar(r.valor)} SURU resgatados</span>
-                <span>→ R$ {formatar(r.liquido)} via PIX</span>
+          <ul className="space-y-2">
+            {resgates.map((r) => (
+              <li key={r.id.toString()} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>
+                  #{r.id.toString()} · {formatar(r.valor)} SURU → R$ {formatar(r.liquido)}
+                </span>
+                {r.hashPix ? (
+                  <span className="text-green-600" title={r.hashPix}>
+                    PIX recebido ✔ (comprovante {curto(r.hashPix)})
+                  </span>
+                ) : (
+                  <span className="text-amber-500">aguardando PIX do banco</span>
+                )}
               </li>
             ))}
           </ul>
