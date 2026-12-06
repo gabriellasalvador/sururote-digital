@@ -23,6 +23,16 @@ const ZERO = BigInt(0);
 const eventoCadastro = parseAbiItem(
   "event MembroCadastrado(address indexed conta, uint8 tipo)"
 );
+const eventoResgate = parseAbiItem(
+  "event Resgatado(uint256 indexed id, address indexed comerciante, uint256 valor, uint256 liquido, uint256 taxa)"
+);
+const eventoPagamento = parseAbiItem(
+  "event PagamentoRegistrado(uint256 indexed id, bytes32 hashComprovante)"
+);
+
+// Estilo do botao de escolher arquivo (verde, igual aos outros botoes do painel)
+const ESTILO_ARQUIVO =
+  "block w-full text-sm file:mr-4 file:cursor-pointer file:rounded file:border-0 file:bg-green-700 file:px-4 file:py-2 file:font-medium file:text-white hover:file:bg-green-800";
 
 // 1050 -> "10,50"
 function formatar(unidades: bigint | undefined) {
@@ -37,6 +47,16 @@ function curto(endereco: string) {
   return `${endereco.slice(0, 6)}…${endereco.slice(-4)}`;
 }
 
+// SHA-256 de um arquivo, calculado no proprio navegador (o arquivo nao sai do computador)
+async function sha256DoArquivo(arquivo: File) {
+  const conteudo = await arquivo.arrayBuffer();
+  const resumo = await crypto.subtle.digest("SHA-256", conteudo);
+  const hex = Array.from(new Uint8Array(resumo))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `0x${hex}`;
+}
+
 type Membro = {
   conta: `0x${string}`;
   tipo: number;
@@ -44,6 +64,8 @@ type Membro = {
   kgNoMes: bigint;
   saldo: bigint;
 };
+
+type ResgatePendente = { id: bigint; comerciante: string; valor: bigint; liquido: bigint };
 
 export default function PainelBanco() {
   const { address, isConnected, chainId } = useAccount();
@@ -83,7 +105,8 @@ export default function PainelBanco() {
   });
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
-  const ocupado = isPending || confirmando;
+  const [enviandoFoto, setEnviandoFoto] = useState(false);
+  const ocupado = isPending || confirmando || enviandoFoto;
 
   // Simula antes de enviar: se o contrato for recusar, mostra o motivo
   // ("limite mensal excedido", "marisqueira invalida"...) sem abrir a MetaMask.
@@ -107,18 +130,19 @@ export default function PainelBanco() {
     );
   }
 
-  // ---------- Lista de membros (vem dos eventos MembroCadastrado) ----------
+  // ---------- Membros (eventos MembroCadastrado) e resgates a pagar ----------
   const [membros, setMembros] = useState<Membro[]>([]);
+  const [pendentes, setPendentes] = useState<ResgatePendente[]>([]);
   useEffect(() => {
     const c = cliente;
     if (!c) return;
     async function carregar() {
       if (!c) return;
-      const logs = await c.getLogs({
-        address: contrato.address,
-        event: eventoCadastro,
-        fromBlock: ZERO,
-      });
+      const [logs, logsResgate, logsPagamento] = await Promise.all([
+        c.getLogs({ address: contrato.address, event: eventoCadastro, fromBlock: ZERO }),
+        c.getLogs({ address: contrato.address, event: eventoResgate, fromBlock: ZERO }),
+        c.getLogs({ address: contrato.address, event: eventoPagamento, fromBlock: ZERO }),
+      ]);
       const contas = [...new Set(logs.map((l) => l.args.conta as `0x${string}`))];
       const mes = (await c.readContract({ ...contrato, functionName: "mesAtual" })) as bigint;
       const lista = await Promise.all(
@@ -139,27 +163,50 @@ export default function PainelBanco() {
         })
       );
       setMembros(lista);
+
+      // Resgates que ainda nao tem pagamento registrado
+      const pagos = new Set(logsPagamento.map((l) => (l.args.id ?? ZERO).toString()));
+      setPendentes(
+        logsResgate
+          .map((l) => ({
+            id: l.args.id ?? ZERO,
+            comerciante: l.args.comerciante ?? "",
+            valor: l.args.valor ?? ZERO,
+            liquido: l.args.liquido ?? ZERO,
+          }))
+          .filter((r) => !pagos.has(r.id.toString()))
+      );
     }
     carregar();
   }, [cliente, confirmado]);
-
-  // Depois de cada transacao confirmada, atualiza os parametros tambem
-  useEffect(() => {
-    if (confirmado) {
-      atualizarPreco();
-      atualizarLimite();
-      atualizarTaxa();
-    }
-  }, [confirmado, atualizarPreco, atualizarLimite, atualizarTaxa]);
 
   // ---------- Campos dos formularios ----------
   const [novoEndereco, setNovoEndereco] = useState("");
   const [novoTipo, setNovoTipo] = useState(MARISQUEIRA);
   const [marisqueiraEscolhida, setMarisqueiraEscolhida] = useState("");
   const [kgTexto, setKgTexto] = useState("");
+  const [foto, setFoto] = useState<File | null>(null);
+  const [chaveFoto, setChaveFoto] = useState(0); // muda para limpar o campo de arquivo
+  const [resgateEscolhido, setResgateEscolhido] = useState("");
+  const [pdfPix, setPdfPix] = useState<File | null>(null);
+  const [chavePdf, setChavePdf] = useState(0);
   const [precoTexto, setPrecoTexto] = useState("");
   const [limiteTexto, setLimiteTexto] = useState("");
   const [taxaTexto, setTaxaTexto] = useState("");
+
+  // Depois de cada transacao confirmada, atualiza os parametros e limpa os arquivos escolhidos
+  useEffect(() => {
+    if (confirmado) {
+      atualizarPreco();
+      atualizarLimite();
+      atualizarTaxa();
+      setFoto(null);
+      setChaveFoto((k) => k + 1);
+      setPdfPix(null);
+      setChavePdf((k) => k + 1);
+      setResgateEscolhido("");
+    }
+  }, [confirmado, atualizarPreco, atualizarLimite, atualizarTaxa]);
 
   // ---------- Telas de bloqueio ----------
   if (!isConnected) {
@@ -203,6 +250,63 @@ export default function PainelBanco() {
   const resta =
     escolhida && limiteAtual !== undefined ? limiteAtual - escolhida.kgNoMes : undefined;
   const passaDoLimite = kg !== null && resta !== undefined && kg > resta;
+  const resgatePix = pendentes.find((r) => r.id.toString() === resgateEscolhido);
+
+  // 1) confere se o contrato aceita a entrega, 2) envia a foto para o IPFS, 3) registra com o CID
+  async function registrarEntregaComFoto() {
+    if (!cliente || !address || !escolhida || kg === null || !foto) return;
+    setErro("");
+    setAviso("");
+    reset();
+
+    // 1. Simula com um CID provisorio, para nao enviar a foto se a entrega for recusada
+    try {
+      await cliente.simulateContract({
+        ...contrato,
+        functionName: "registrarEntrega",
+        args: [marisqueiraEscolhida, kg, "simulacao"],
+        account: address,
+      });
+    } catch (e) {
+      setErro(mensagemErro(e));
+      return;
+    }
+
+    // 2. Envia a foto pela rota /api/upload (a chave da Pinata fica no servidor)
+    let cid: string | null = null;
+    setEnviandoFoto(true);
+    try {
+      const dados = new FormData();
+      dados.append("arquivo", foto);
+      const resposta = await fetch("/api/upload", { method: "POST", body: dados });
+      const json = (await resposta.json()) as { cid?: string; erro?: string };
+      if (!resposta.ok || !json.cid) throw new Error(json.erro ?? "falha no envio");
+      cid = json.cid;
+    } catch (e) {
+      setErro(`Não foi possível enviar a foto para o IPFS: ${(e as Error).message}`);
+    } finally {
+      setEnviandoFoto(false);
+    }
+    if (!cid) return;
+
+    // 3. Registra a entrega na blockchain junto com o CID da foto
+    enviar(
+      "registrarEntrega",
+      [marisqueiraEscolhida, kg, cid],
+      `Entrega de ${kgTexto} kg registrada, com a foto da pesagem no IPFS!`
+    );
+  }
+
+  // Calcula o hash do PDF do PIX no navegador e registra o pagamento do resgate
+  async function registrarPagamentoPix() {
+    if (!pdfPix || !resgatePix) return;
+    const hashPix = await sha256DoArquivo(pdfPix);
+    enviar(
+      "registrarPagamento",
+      [resgatePix.id, hashPix],
+      `Pagamento do resgate #${resgatePix.id.toString()} registrado com o comprovante do PIX!`
+    );
+  }
 
   return (
     <main className="mx-auto max-w-2xl space-y-6 p-8">
@@ -210,6 +314,7 @@ export default function PainelBanco() {
       <h1 className="text-2xl font-bold">Painel do banco</h1>
 
       {/* Mensagens da ultima transacao */}
+      {enviandoFoto && <p className="rounded bg-yellow-100 p-3 text-black">Enviando a foto para o IPFS...</p>}
       {isPending && <p className="rounded bg-yellow-100 p-3 text-black">Confirme na MetaMask...</p>}
       {confirmando && <p className="rounded bg-yellow-100 p-3 text-black">Aguardando o bloco...</p>}
       {confirmado && aviso && <p className="rounded bg-green-100 p-3 text-black">{aviso}</p>}
@@ -237,6 +342,20 @@ export default function PainelBanco() {
           value={kgTexto}
           onChange={(e) => setKgTexto(e.target.value)}
         />
+        <div className="space-y-1">
+          <p className="text-sm">Foto da pesagem (sem rostos nem documentos)</p>
+          <input
+            key={chaveFoto}
+            type="file"
+            accept="image/*"
+            className={ESTILO_ARQUIVO}
+            onChange={(e) => setFoto(e.target.files?.[0] ?? null)}
+          />
+          <p className="text-xs opacity-70">
+            A foto vai para o IPFS, que é público. O código dela (CID) fica registrado na blockchain
+            junto com a entrega.
+          </p>
+        </div>
         {escolhida && (
           <p className="text-sm">
             Já entregou este mês: {escolhida.kgNoMes.toString()} kg · Ainda cabe:{" "}
@@ -251,17 +370,67 @@ export default function PainelBanco() {
         {passaDoLimite && <p className="text-sm text-red-600">Passa do limite do mês.</p>}
         <button
           className="rounded bg-green-700 px-4 py-2 text-white disabled:opacity-50"
-          disabled={!escolhida || kg === null || ocupado}
-          onClick={() =>
-            enviar(
-              "registrarEntrega",
-              [marisqueiraEscolhida, kg],
-              `Entrega de ${kgTexto} kg registrada!`
-            )
-          }
+          disabled={!escolhida || kg === null || !foto || ocupado}
+          onClick={registrarEntregaComFoto}
         >
-          Registrar entrega
+          {enviandoFoto ? "Enviando a foto..." : "Registrar entrega"}
         </button>
+      </section>
+
+      {/* ===== Resgates a pagar (PIX) ===== */}
+      <section className="space-y-3 rounded-lg border p-4">
+        <h2 className="text-lg font-semibold">Resgates a pagar (PIX)</h2>
+        {pendentes.length === 0 ? (
+          <p className="text-sm opacity-70">Nenhum resgate aguardando pagamento.</p>
+        ) : (
+          <>
+            <ul className="space-y-1">
+              {pendentes.map((r) => (
+                <li key={r.id.toString()} className="flex justify-between text-sm">
+                  <span>
+                    #{r.id.toString()} · Comerciante {curto(r.comerciante)} · {formatar(r.valor)} SURU
+                  </span>
+                  <span>
+                    pagar <strong>R$ {formatar(r.liquido)}</strong>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <select
+              className="w-full rounded border bg-transparent p-2"
+              value={resgateEscolhido}
+              onChange={(e) => setResgateEscolhido(e.target.value)}
+            >
+              <option value="">Qual resgate você já pagou?</option>
+              {pendentes.map((r) => (
+                <option key={r.id.toString()} value={r.id.toString()}>
+                  #{r.id.toString()} · R$ {formatar(r.liquido)} para {curto(r.comerciante)}
+                </option>
+              ))}
+            </select>
+            <div className="space-y-1">
+              <p className="text-sm">Comprovante do PIX (PDF)</p>
+              <input
+                key={chavePdf}
+                type="file"
+                accept="application/pdf,image/*"
+                className={ESTILO_ARQUIVO}
+                onChange={(e) => setPdfPix(e.target.files?.[0] ?? null)}
+              />
+              <p className="text-xs opacity-70">
+                O comprovante não é enviado para lugar nenhum: o site calcula só a impressão digital
+                dele (hash SHA-256), que vai para a blockchain. Guarde o PDF original com o banco.
+              </p>
+            </div>
+            <button
+              className="rounded bg-green-700 px-4 py-2 text-white disabled:opacity-50"
+              disabled={!resgatePix || !pdfPix || ocupado}
+              onClick={registrarPagamentoPix}
+            >
+              Registrar pagamento
+            </button>
+          </>
+        )}
       </section>
 
       {/* ===== Cadastrar membro ===== */}
