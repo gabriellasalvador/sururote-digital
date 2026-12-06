@@ -61,6 +61,13 @@ type Entrega = { marisqueira: string; kg: bigint; valor: bigint; comprovante: st
 type Resgate = { id: bigint; comerciante: string; valor: bigint; liquido: bigint; hashPix: string | null };
 type Verificacao = { nome: string; hash: string; resgate: Resgate | null };
 
+const PASSOS = [
+  { numero: "1", texto: "A marisqueira entrega casca de sururu ao banco comunitário" },
+  { numero: "2", texto: "Recebe Sururotes pela casca (1 SURU = R$ 1,00)" },
+  { numero: "3", texto: "Gasta os Sururotes no comércio do bairro" },
+  { numero: "4", texto: "O comerciante troca por reais no banco, via PIX" },
+];
+
 export default function Transparencia() {
   const cliente = usePublicClient({ chainId: chainIdContrato });
   const totalKg = useTotal("totalKg");
@@ -139,89 +146,167 @@ export default function Transparencia() {
   const qtdPagos = resgates.length - pendentes.length;
 
   return (
-    <main className="mx-auto max-w-3xl space-y-6 p-8">
+    <main className="mx-auto max-w-4xl space-y-6 p-6 sm:p-8">
       <Link href="/" className="text-sm underline">← Início</Link>
-      <h1 className="text-2xl font-bold">Transparência da Sururote Digital</h1>
-      <p className="opacity-70">
-        Qualquer pessoa pode conferir estes números: eles vêm direto do contrato na blockchain.
-      </p>
 
+      {/* ===== Cabecalho ===== */}
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Transparência</h1>
+          <p className="text-sm opacity-70">Sururote Digital · dados lidos direto da blockchain</p>
+        </div>
+        {confere !== undefined && (
+          <span
+            className={`rounded-full px-3 py-1 text-sm font-medium ${
+              confere ? "bg-green-600/15 text-green-600" : "bg-red-600/15 text-red-600"
+            }`}
+            title="Sururotes ganhos − trocados por reais = em circulação"
+          >
+            {confere ? "✔ Contas conferem" : "✘ Contas não conferem"}
+          </span>
+        )}
+      </header>
+
+      {/* ===== Como funciona (fechado por padrao) ===== */}
+      <details className="group rounded-xl border p-4">
+        <summary className="flex cursor-pointer list-none items-center justify-between font-semibold">
+          Como a moeda funciona
+          <span className="text-sm opacity-60 transition group-open:rotate-180">▼</span>
+        </summary>
+        <div className="mt-4 grid gap-3 sm:grid-cols-4">
+          {PASSOS.map((p) => (
+            <div key={p.numero} className="rounded-lg border p-3 text-sm">
+              <span className="mb-2 flex h-7 w-7 items-center justify-center rounded-full bg-green-700 font-bold text-white">
+                {p.numero}
+              </span>
+              {p.texto}
+            </div>
+          ))}
+        </div>
+      </details>
+
+      {/* ===== Numeros principais: 2 x 2 ===== */}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Cartao titulo="Casca de sururu recolhida" valor={`${totalKg?.toString() ?? "..."} kg`} />
-        <Cartao titulo="Renda gerada às marisqueiras" valor={`${formatar(emitido)} SURU`} detalhe="Total emitido pelas entregas" />
-        <Cartao titulo="Em circulação no bairro" valor={`${formatar(circulacao)} SURU`} detalhe={`O banco precisa ter R$ ${formatar(circulacao)} em caixa`} />
-        <Cartao titulo="Resgatado pelos comerciantes" valor={`${formatar(resgatado)} SURU`} detalhe={`Taxas retidas: ${formatar(taxas)} SURU`} />
         <Cartao
-          titulo="PIX dos resgates"
-          valor={`${qtdPagos} de ${resgates.length} pagos`}
-          detalhe={`R$ ${formatar(valorPendente)} ainda aguardando pagamento do banco`}
+          titulo="Casca entregue"
+          valor={`${totalKg?.toString() ?? "..."} kg`}
+          resumo="Soma de todas as entregas, de todas as marisqueiras"
+          explicacao="Toda a casca de sururu entregue ao banco comunitário desde o início. Cada entrega tem a foto da pesagem guardada no IPFS."
+        />
+        <Cartao
+          titulo="Sururotes ganhos"
+          valor={`${formatar(emitido)} SURU`}
+          resumo="Pagos às marisqueiras pela casca entregue"
+          explicacao="Cada kg de casca entregue vira Sururotes para a marisqueira. É a renda que a moeda gerou na comunidade (1 SURU = R$ 1,00)."
+        />
+        <Cartao
+          titulo="Em circulação"
+          valor={`${formatar(circulacao)} SURU`}
+          resumo={`O banco precisa ter R$ ${formatar(circulacao)} em caixa`}
+          explicacao="Sururotes que ainda estão com marisqueiras e comerciantes. Como qualquer um pode pedir para trocar por reais, o banco precisa ter esse valor guardado: é o lastro da moeda."
+        />
+        <Cartao
+          titulo="Trocados por reais"
+          valor={`${formatar(resgatado)} SURU`}
+          resumo={`Devolvidos pelos comerciantes · taxa do banco: ${formatar(taxas)} SURU`}
+          explicacao="Sururotes que os comerciantes devolveram ao banco em troca de reais, pagos por PIX. A pequena taxa fica no fundo do banco comunitário."
         />
       </div>
 
-      {confere !== undefined && (
-        <p className={confere ? "text-green-600" : "text-red-600"}>
-          Emitido − resgatado = em circulação: {confere ? "✔ confere" : "✘ não confere"}
-        </p>
-      )}
-
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold">Últimas entregas de casca</h2>
+      {/* ===== Entregas (largura toda) ===== */}
+      <section className="rounded-xl border p-5">
+        <h2 className="mb-3 text-lg font-semibold">Entregas de casca (marisqueira → banco)</h2>
         {entregas.length === 0 ? (
           <p className="text-sm opacity-70">Nenhuma entrega ainda.</p>
         ) : (
-          <ul className="space-y-2">
+          <ul className="divide-y">
             {entregas.slice(0, 10).map((e, i) => (
-              <li key={i} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span>Marisqueira {curto(e.marisqueira)} · {e.kg.toString()} kg</span>
+              <li key={i} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <span>
+                  Marisqueira {curto(e.marisqueira)} entregou <strong>{e.kg.toString()} kg</strong>
+                </span>
                 {ehCid(e.comprovante) ? (
                   <a
                     href={`${GATEWAY_IPFS}${e.comprovante}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="underline"
+                    className="rounded border px-3 py-1 text-sm hover:bg-white/10"
                   >
-                    ver foto da pesagem
+                    📷 ver foto da pesagem
                   </a>
                 ) : (
-                  <span className="opacity-60">sem foto (dado de teste)</span>
+                  <span className="text-sm opacity-50">sem foto (dado de teste)</span>
                 )}
-                <span>+{formatar(e.valor)} SURU</span>
+                <span className="font-medium text-green-600">+{formatar(e.valor)} SURU</span>
               </li>
             ))}
           </ul>
         )}
       </section>
 
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold">Últimos resgates</h2>
+      {/* ===== Trocas por reais, com o resumo do PIX junto ===== */}
+      <section className="rounded-xl border p-5">
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold">Trocas por reais (comerciante → banco)</h2>
+            {resgates.length > 0 && (
+              <p className="text-sm opacity-70">
+                O banco já pagou {qtdPagos} de {resgates.length}{" "}
+                {resgates.length === 1 ? "troca" : "trocas"} por PIX
+              </p>
+            )}
+          </div>
+          {resgates.length > 0 && (
+            <span
+              className={`rounded-full px-3 py-1 text-sm font-medium ${
+                pendentes.length === 0
+                  ? "bg-green-600/15 text-green-600"
+                  : "bg-amber-500/15 text-amber-500"
+              }`}
+            >
+              {pendentes.length === 0
+                ? "✔ Tudo pago"
+                : `Falta pagar R$ ${formatar(valorPendente)}`}
+            </span>
+          )}
+        </div>
         {resgates.length === 0 ? (
-          <p className="text-sm opacity-70">Nenhum resgate ainda.</p>
+          <p className="text-sm opacity-70">Nenhuma troca ainda.</p>
         ) : (
-          <ul className="space-y-2">
+          <ul className="divide-y">
             {resgates.slice(0, 10).map((r) => (
-              <li key={r.id.toString()} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <li key={r.id.toString()} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <span>
-                  #{r.id.toString()} · Comerciante {curto(r.comerciante)} · {formatar(r.valor)} SURU → R$ {formatar(r.liquido)}
+                  #{r.id.toString()} · Comerciante {curto(r.comerciante)} trocou{" "}
+                  <strong>{formatar(r.valor)} SURU</strong>
                 </span>
                 {r.hashPix ? (
-                  <span className="text-green-600" title={r.hashPix}>
-                    pago ✔ (PIX {curto(r.hashPix)})
+                  <span
+                    className="rounded-full bg-green-600/15 px-3 py-1 text-sm text-green-600"
+                    title={`Hash do comprovante: ${r.hashPix}`}
+                  >
+                    PIX pago ✔
                   </span>
                 ) : (
-                  <span className="text-amber-500">aguardando PIX</span>
+                  <span className="rounded-full bg-amber-500/15 px-3 py-1 text-sm text-amber-500">
+                    aguardando PIX
+                  </span>
                 )}
+                <span className="font-medium">recebe R$ {formatar(r.liquido)}</span>
               </li>
             ))}
           </ul>
         )}
       </section>
 
-      <section className="space-y-3 rounded-lg border p-4">
-        <h2 className="text-lg font-semibold">Verificar um comprovante de PIX</h2>
-        <p className="text-sm opacity-70">
-          Escolha o PDF do comprovante. O hash é calculado aqui no seu navegador: o arquivo não é
-          enviado para lugar nenhum.
-        </p>
+      {/* ===== Verificador ===== */}
+      <section className="space-y-3 rounded-xl border p-5">
+        <div>
+          <h2 className="text-lg font-semibold">Verificar um comprovante de PIX</h2>
+          <p className="text-sm opacity-70">
+            Escolha o PDF: a conferência é feita no seu navegador, nada é enviado.
+          </p>
+        </div>
         <input
           type="file"
           accept="application/pdf,image/*"
@@ -232,46 +317,67 @@ export default function Transparencia() {
           <div className="space-y-1 text-sm">
             {verificacao.resgate ? (
               <p className="rounded bg-green-600/15 p-3 text-green-600">
-                ✔ <strong>{verificacao.nome}</strong> corresponde ao pagamento do resgate
-                #{verificacao.resgate.id.toString()}: R$ {formatar(verificacao.resgate.liquido)} para o
-                comerciante {curto(verificacao.resgate.comerciante)}.
+                ✔ <strong>{verificacao.nome}</strong> é o comprovante verdadeiro da troca
+                #{verificacao.resgate.id.toString()}: PIX de R$ {formatar(verificacao.resgate.liquido)} para
+                o comerciante {curto(verificacao.resgate.comerciante)}.
               </p>
             ) : (
               <p className="rounded bg-red-600/15 p-3 text-red-600">
-                ✘ Nenhum pagamento registrado na blockchain tem o mesmo hash que{" "}
-                <strong>{verificacao.nome}</strong>. O arquivo não é um comprovante registrado ou foi alterado.
+                ✘ <strong>{verificacao.nome}</strong> não corresponde a nenhum PIX registrado. Ou não é um
+                comprovante do banco, ou foi alterado.
               </p>
             )}
-            <p className="break-all opacity-70">Hash calculado: {verificacao.hash}</p>
+            <p className="break-all text-xs opacity-60">Hash calculado: {verificacao.hash}</p>
           </div>
         )}
       </section>
 
-      <section className="space-y-2 rounded-lg border p-4 text-sm">
-        <h2 className="text-lg font-semibold">Como conferir os comprovantes</h2>
-        <p>
-          <strong>Foto da pesagem:</strong> fica no IPFS. O endereço do link é calculado a partir do
-          conteúdo da própria foto. Se alguém trocar a foto, o endereço muda e não bate mais com o que
-          está registrado na blockchain.
-        </p>
-        <p>
-          <strong>Comprovante do PIX:</strong> tem dados pessoais (LGPD), por isso o arquivo fica
-          guardado com o banco comunitário e só a impressão digital dele (hash SHA-256) vai para a
-          blockchain. Para auditar, peça o PDF ao banco e use o verificador acima. No Windows, também dá
-          para calcular com <code className="mx-1">Get-FileHash comprovante.pdf -Algorithm SHA256</code>.
-          O resultado tem que ser igual ao hash registrado.
-        </p>
-      </section>
+      {/* ===== Por que confiar (fechado por padrao) ===== */}
+      <details className="group rounded-xl border p-5 text-sm">
+        <summary className="flex cursor-pointer list-none items-center justify-between text-base font-semibold">
+          Por que dá para confiar nos comprovantes
+          <span className="text-sm opacity-60 transition group-open:rotate-180">▼</span>
+        </summary>
+        <div className="mt-3 space-y-2">
+          <p>
+            <strong>Foto da pesagem:</strong> fica no IPFS. O endereço do link é calculado a partir do
+            conteúdo da própria foto. Se alguém trocar a foto, o endereço muda e não bate mais com o que
+            está registrado na blockchain.
+          </p>
+          <p>
+            <strong>Comprovante do PIX:</strong> tem dados pessoais (LGPD), por isso o arquivo fica com o
+            banco comunitário e só a impressão digital dele (hash SHA-256) vai para a blockchain. Para
+            auditar, peça o PDF ao banco e use o verificador. No Windows também dá para calcular com
+            <code className="mx-1">Get-FileHash comprovante.pdf -Algorithm SHA256</code>.
+          </p>
+        </div>
+      </details>
     </main>
   );
 }
 
-function Cartao({ titulo, valor, detalhe }: { titulo: string; valor: string; detalhe?: string }) {
+function Cartao({
+  titulo,
+  valor,
+  resumo,
+  explicacao,
+}: {
+  titulo: string;
+  valor: string;
+  resumo?: string;
+  explicacao?: string;
+}) {
   return (
-    <div className="rounded-lg border p-4">
+    <div className="rounded-xl border p-5">
       <p className="text-sm opacity-70">{titulo}</p>
-      <p className="text-2xl font-bold">{valor}</p>
-      {detalhe && <p className="text-xs opacity-70">{detalhe}</p>}
+      <p className="mt-1 text-4xl font-bold">{valor}</p>
+      {resumo && <p className="mt-1 text-sm opacity-80">{resumo}</p>}
+      {explicacao && (
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer opacity-60 hover:opacity-100">o que significa?</summary>
+          <p className="mt-1 opacity-80">{explicacao}</p>
+        </details>
+      )}
     </div>
   );
 }
