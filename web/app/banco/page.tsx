@@ -130,6 +130,13 @@ export default function PainelBanco() {
     );
   }
 
+  // O aviso de sucesso some sozinho depois de 6 segundos
+  useEffect(() => {
+    if (!(confirmado && aviso)) return;
+    const temporizador = setTimeout(() => setAviso(""), 6000);
+    return () => clearTimeout(temporizador);
+  }, [confirmado, aviso]);
+
   // ---------- Membros (eventos MembroCadastrado) e resgates a pagar ----------
   const [membros, setMembros] = useState<Membro[]>([]);
   const [pendentes, setPendentes] = useState<ResgatePendente[]>([]);
@@ -308,17 +315,33 @@ export default function PainelBanco() {
     );
   }
 
+  const temMensagem = enviandoFoto || isPending || confirmando || (confirmado && !!aviso) || !!erro;
+
   return (
-    <main className="mx-auto max-w-2xl space-y-6 p-8">
+    <main className="mx-auto max-w-2xl space-y-6 p-8 pb-32">
       <Link href="/" className="text-sm underline">← Início</Link>
       <h1 className="text-2xl font-bold">Painel do banco</h1>
 
-      {/* Mensagens da ultima transacao */}
-      {enviandoFoto && <p className="rounded bg-yellow-100 p-3 text-black">Enviando a foto para o IPFS...</p>}
-      {isPending && <p className="rounded bg-yellow-100 p-3 text-black">Confirme na MetaMask...</p>}
-      {confirmando && <p className="rounded bg-yellow-100 p-3 text-black">Aguardando o bloco...</p>}
-      {confirmado && aviso && <p className="rounded bg-green-100 p-3 text-black">{aviso}</p>}
-      {erro && <p className="rounded bg-red-100 p-3 text-red-800">{erro}</p>}
+      {/* Mensagens da ultima transacao: fixas na parte de baixo da tela, visiveis em qualquer rolagem */}
+      {temMensagem && (
+        <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-4">
+          <div className="w-full max-w-md space-y-2">
+            {enviandoFoto && <Toast cor="amarelo">Enviando a foto para o IPFS...</Toast>}
+            {isPending && <Toast cor="amarelo">Confirme na MetaMask...</Toast>}
+            {confirmando && <Toast cor="amarelo">Aguardando o bloco...</Toast>}
+            {confirmado && aviso && (
+              <Toast cor="verde" aoFechar={() => setAviso("")}>
+                {aviso}
+              </Toast>
+            )}
+            {erro && (
+              <Toast cor="vermelho" aoFechar={() => setErro("")}>
+                {erro}
+              </Toast>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ===== Registrar entrega ===== */}
       <section className="space-y-3 rounded-lg border p-4">
@@ -548,6 +571,37 @@ export default function PainelBanco() {
         </button>
       </section>
     </main>
+  );
+}
+
+// Aviso flutuante (amarelo: andamento · verde: sucesso · vermelho: erro)
+function Toast({
+  cor,
+  aoFechar,
+  children,
+}: {
+  cor: "amarelo" | "verde" | "vermelho";
+  aoFechar?: () => void;
+  children: React.ReactNode;
+}) {
+  const estilos = {
+    amarelo: "bg-yellow-100 text-black",
+    verde: "bg-green-100 text-black",
+    vermelho: "bg-red-100 text-red-800",
+  };
+  return (
+    <div className={`flex items-start justify-between gap-3 rounded-lg p-3 shadow-lg ${estilos[cor]}`}>
+      <span>{children}</span>
+      {aoFechar && (
+        <button
+          onClick={aoFechar}
+          className="text-lg font-bold leading-none opacity-60 hover:opacity-100"
+          aria-label="Fechar"
+        >
+          ×
+        </button>
+      )}
+    </div>
   );
 }
 
