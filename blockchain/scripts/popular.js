@@ -3,8 +3,8 @@ const fs = require("fs");
 const path = require("path");
 const dados = require("../../web/lib/contrato.json");
 
-// CID da foto de teste enviada para o IPFS pela rota /api/upload
-const CID_FOTO_TESTE = "bafkreihorcs44jewcvkfee7iqqpnys54w2cszay6gbpeqnlfqhtznphdsu";
+// CID da foto de teste da pesagem, enviada para o IPFS pela rota /api/upload
+const CID_FOTO_TESTE = "bafybeibr3crishxoyqiax4gr2g3ipyifmeriraphtaxqnbkek2wofcdory";
 // PDF de um comprovante de PIX FICTICIO, usado na demonstracao
 const ARQUIVO_PIX_TESTE = path.join(__dirname, "..", "dados-teste", "comprovante-pix-teste.pdf");
 
