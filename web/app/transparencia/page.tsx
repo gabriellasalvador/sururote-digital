@@ -7,12 +7,16 @@ import { usePublicClient, useReadContract } from "wagmi";
 import { contrato, chainIdContrato } from "@/lib/contrato";
 
 const ZERO = BigInt(0);
+const GATEWAY_IPFS = "https://ipfs.io/ipfs/";
 
 const eventoEntrega = parseAbiItem(
-  "event EntregaRegistrada(address indexed marisqueira, uint256 kg, uint256 valor, uint256 mes)"
+  "event EntregaRegistrada(address indexed marisqueira, uint256 kg, uint256 valor, uint256 mes, string comprovante)"
 );
 const eventoResgate = parseAbiItem(
-  "event Resgatado(address indexed comerciante, uint256 valor, uint256 liquido, uint256 taxa)"
+  "event Resgatado(uint256 indexed id, address indexed comerciante, uint256 valor, uint256 liquido, uint256 taxa)"
+);
+const eventoPagamento = parseAbiItem(
+  "event PagamentoRegistrado(uint256 indexed id, bytes32 hashComprovante)"
 );
 
 function formatar(unidades: bigint | undefined) {
@@ -23,8 +27,13 @@ function formatar(unidades: bigint | undefined) {
   });
 }
 
-function curto(endereco: string) {
-  return `${endereco.slice(0, 6)}…${endereco.slice(-4)}`;
+function curto(texto: string) {
+  return `${texto.slice(0, 6)}…${texto.slice(-4)}`;
+}
+
+// CIDs de verdade comecam com "baf" (versao 1) ou "Qm" (versao 0)
+function ehCid(texto: string) {
+  return texto.startsWith("baf") || texto.startsWith("Qm");
 }
 
 // Le um total do contrato e atualiza a cada 5 segundos
@@ -38,8 +47,8 @@ function useTotal(functionName: string) {
   return data as bigint | undefined;
 }
 
-type Entrega = { marisqueira: string; kg: bigint; valor: bigint };
-type Resgate = { comerciante: string; valor: bigint; liquido: bigint };
+type Entrega = { marisqueira: string; kg: bigint; valor: bigint; comprovante: string };
+type Resgate = { id: bigint; comerciante: string; valor: bigint; liquido: bigint; hashPix: string | null };
 
 export default function Transparencia() {
   const cliente = usePublicClient({ chainId: chainIdContrato });
@@ -51,32 +60,48 @@ export default function Transparencia() {
   const [entregas, setEntregas] = useState<Entrega[]>([]);
   const [resgates, setResgates] = useState<Resgate[]>([]);
 
-  // Historico publico de entregas e resgates (eventos do contrato)
+  // Historico publico: entregas, resgates e pagamentos registrados pelo banco
   useEffect(() => {
     const c = cliente;
     if (!c) return;
     async function carregar() {
       if (!c) return;
-      const [logsEntrega, logsResgate] = await Promise.all([
+      const [logsEntrega, logsResgate, logsPagamento] = await Promise.all([
         c.getLogs({ address: contrato.address, event: eventoEntrega, fromBlock: ZERO }),
         c.getLogs({ address: contrato.address, event: eventoResgate, fromBlock: ZERO }),
+        c.getLogs({ address: contrato.address, event: eventoPagamento, fromBlock: ZERO }),
       ]);
+
+      // id do resgate -> hash do comprovante do PIX
+      const pagos = new Map<string, string>();
+      for (const l of logsPagamento) {
+        if (l.args.id !== undefined && l.args.hashComprovante) {
+          pagos.set(l.args.id.toString(), l.args.hashComprovante);
+        }
+      }
+
       setEntregas(
         logsEntrega
           .map((l) => ({
             marisqueira: l.args.marisqueira ?? "",
             kg: l.args.kg ?? ZERO,
             valor: l.args.valor ?? ZERO,
+            comprovante: l.args.comprovante ?? "",
           }))
           .reverse()
       );
       setResgates(
         logsResgate
-          .map((l) => ({
-            comerciante: l.args.comerciante ?? "",
-            valor: l.args.valor ?? ZERO,
-            liquido: l.args.liquido ?? ZERO,
-          }))
+          .map((l) => {
+            const id = l.args.id ?? ZERO;
+            return {
+              id,
+              comerciante: l.args.comerciante ?? "",
+              valor: l.args.valor ?? ZERO,
+              liquido: l.args.liquido ?? ZERO,
+              hashPix: pagos.get(id.toString()) ?? null,
+            };
+          })
           .reverse()
       );
     }
@@ -89,6 +114,9 @@ export default function Transparencia() {
     emitido !== undefined && resgatado !== undefined && circulacao !== undefined
       ? emitido - resgatado === circulacao
       : undefined;
+  const pendentes = resgates.filter((r) => r.hashPix === null);
+  const valorPendente = pendentes.reduce((soma, r) => soma + r.liquido, ZERO);
+  const qtdPagos = resgates.length - pendentes.length;
 
   return (
     <main className="mx-auto max-w-3xl space-y-6 p-8">
@@ -103,6 +131,11 @@ export default function Transparencia() {
         <Cartao titulo="Renda gerada às marisqueiras" valor={`${formatar(emitido)} SURU`} detalhe="Total emitido pelas entregas" />
         <Cartao titulo="Em circulação no bairro" valor={`${formatar(circulacao)} SURU`} detalhe={`O banco precisa ter R$ ${formatar(circulacao)} em caixa`} />
         <Cartao titulo="Resgatado pelos comerciantes" valor={`${formatar(resgatado)} SURU`} detalhe={`Taxas retidas: ${formatar(taxas)} SURU`} />
+        <Cartao
+          titulo="PIX dos resgates"
+          valor={`${qtdPagos} de ${resgates.length} pagos`}
+          detalhe={`R$ ${formatar(valorPendente)} ainda aguardando pagamento do banco`}
+        />
       </div>
 
       {confere !== undefined && (
@@ -116,10 +149,22 @@ export default function Transparencia() {
         {entregas.length === 0 ? (
           <p className="text-sm opacity-70">Nenhuma entrega ainda.</p>
         ) : (
-          <ul className="space-y-1">
+          <ul className="space-y-2">
             {entregas.slice(0, 10).map((e, i) => (
-              <li key={i} className="flex justify-between text-sm">
+              <li key={i} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>Marisqueira {curto(e.marisqueira)} · {e.kg.toString()} kg</span>
+                {ehCid(e.comprovante) ? (
+                  <a
+                    href={`${GATEWAY_IPFS}${e.comprovante}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                  >
+                    ver foto da pesagem
+                  </a>
+                ) : (
+                  <span className="opacity-60">sem foto (dado de teste)</span>
+                )}
                 <span>+{formatar(e.valor)} SURU</span>
               </li>
             ))}
@@ -132,15 +177,39 @@ export default function Transparencia() {
         {resgates.length === 0 ? (
           <p className="text-sm opacity-70">Nenhum resgate ainda.</p>
         ) : (
-          <ul className="space-y-1">
-            {resgates.slice(0, 10).map((r, i) => (
-              <li key={i} className="flex justify-between text-sm">
-                <span>Comerciante {curto(r.comerciante)}</span>
-                <span>{formatar(r.valor)} SURU → R$ {formatar(r.liquido)}</span>
+          <ul className="space-y-2">
+            {resgates.slice(0, 10).map((r) => (
+              <li key={r.id.toString()} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>
+                  #{r.id.toString()} · Comerciante {curto(r.comerciante)} · {formatar(r.valor)} SURU → R$ {formatar(r.liquido)}
+                </span>
+                {r.hashPix ? (
+                  <span className="text-green-600" title={r.hashPix}>
+                    pago ✔ (PIX {curto(r.hashPix)})
+                  </span>
+                ) : (
+                  <span className="text-amber-500">aguardando PIX</span>
+                )}
               </li>
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="space-y-2 rounded-lg border p-4 text-sm">
+        <h2 className="text-lg font-semibold">Como conferir os comprovantes</h2>
+        <p>
+          <strong>Foto da pesagem:</strong> fica no IPFS. O endereço do link é calculado a partir do
+          conteúdo da própria foto. Se alguém trocar a foto, o endereço muda e não bate mais com o que
+          está registrado na blockchain.
+        </p>
+        <p>
+          <strong>Comprovante do PIX:</strong> tem dados pessoais (LGPD), por isso o arquivo fica
+          guardado com o banco comunitário e só a impressão digital dele (hash SHA-256) vai para a
+          blockchain. Para auditar, peça o PDF ao banco e calcule o hash. No Windows:
+          <code className="mx-1">Get-FileHash comprovante.pdf -Algorithm SHA256</code>. O resultado tem
+          que ser igual ao hash registrado.
+        </p>
       </section>
     </main>
   );
