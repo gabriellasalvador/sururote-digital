@@ -3,6 +3,8 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  /* Faz os controles do navegador (listas de opcoes, campos) seguirem o tema claro/escuro */
+  color-scheme: light dark;
 }
 
 @theme inline {
@@ -16,6 +18,12 @@
   :root {
     --background: #0a0a0a;
     --foreground: #ededed;
+  }
+
+  /* Opcoes das listas legiveis no tema escuro */
+  select option {
+    background-color: #171717;
+    color: #ededed;
   }
 }
 
