@@ -36,6 +36,16 @@ function ehCid(texto: string) {
   return texto.startsWith("baf") || texto.startsWith("Qm");
 }
 
+// SHA-256 de um arquivo, calculado no proprio navegador (o arquivo nao sai do computador)
+async function sha256DoArquivo(arquivo: File) {
+  const conteudo = await arquivo.arrayBuffer();
+  const resumo = await crypto.subtle.digest("SHA-256", conteudo);
+  const hex = Array.from(new Uint8Array(resumo))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `0x${hex}`;
+}
+
 // Le um total do contrato e atualiza a cada 5 segundos
 function useTotal(functionName: string) {
   const { data } = useReadContract({
@@ -49,6 +59,7 @@ function useTotal(functionName: string) {
 
 type Entrega = { marisqueira: string; kg: bigint; valor: bigint; comprovante: string };
 type Resgate = { id: bigint; comerciante: string; valor: bigint; liquido: bigint; hashPix: string | null };
+type Verificacao = { nome: string; hash: string; resgate: Resgate | null };
 
 export default function Transparencia() {
   const cliente = usePublicClient({ chainId: chainIdContrato });
@@ -59,6 +70,7 @@ export default function Transparencia() {
   const circulacao = useTotal("totalSupply");
   const [entregas, setEntregas] = useState<Entrega[]>([]);
   const [resgates, setResgates] = useState<Resgate[]>([]);
+  const [verificacao, setVerificacao] = useState<Verificacao | null>(null);
 
   // Historico publico: entregas, resgates e pagamentos registrados pelo banco
   useEffect(() => {
@@ -109,6 +121,14 @@ export default function Transparencia() {
     const intervalo = setInterval(carregar, 5000);
     return () => clearInterval(intervalo);
   }, [cliente]);
+
+  // Calcula o hash do arquivo escolhido e procura um pagamento com o mesmo hash
+  async function verificar(arquivo: File | undefined) {
+    if (!arquivo) return;
+    const hash = await sha256DoArquivo(arquivo);
+    const resgate = resgates.find((r) => r.hashPix !== null && r.hashPix.toLowerCase() === hash) ?? null;
+    setVerificacao({ nome: arquivo.name, hash, resgate });
+  }
 
   const confere =
     emitido !== undefined && resgatado !== undefined && circulacao !== undefined
@@ -196,6 +216,37 @@ export default function Transparencia() {
         )}
       </section>
 
+      <section className="space-y-3 rounded-lg border p-4">
+        <h2 className="text-lg font-semibold">Verificar um comprovante de PIX</h2>
+        <p className="text-sm opacity-70">
+          Escolha o PDF do comprovante. O hash é calculado aqui no seu navegador: o arquivo não é
+          enviado para lugar nenhum.
+        </p>
+        <input
+          type="file"
+          accept="application/pdf,image/*"
+          className="block w-full text-sm file:mr-4 file:cursor-pointer file:rounded file:border-0 file:bg-blue-600 file:px-4 file:py-2 file:font-medium file:text-white hover:file:bg-blue-700"
+          onChange={(e) => verificar(e.target.files?.[0])}
+        />
+        {verificacao && (
+          <div className="space-y-1 text-sm">
+            {verificacao.resgate ? (
+              <p className="rounded bg-green-600/15 p-3 text-green-600">
+                ✔ <strong>{verificacao.nome}</strong> corresponde ao pagamento do resgate
+                #{verificacao.resgate.id.toString()}: R$ {formatar(verificacao.resgate.liquido)} para o
+                comerciante {curto(verificacao.resgate.comerciante)}.
+              </p>
+            ) : (
+              <p className="rounded bg-red-600/15 p-3 text-red-600">
+                ✘ Nenhum pagamento registrado na blockchain tem o mesmo hash que{" "}
+                <strong>{verificacao.nome}</strong>. O arquivo não é um comprovante registrado ou foi alterado.
+              </p>
+            )}
+            <p className="break-all opacity-70">Hash calculado: {verificacao.hash}</p>
+          </div>
+        )}
+      </section>
+
       <section className="space-y-2 rounded-lg border p-4 text-sm">
         <h2 className="text-lg font-semibold">Como conferir os comprovantes</h2>
         <p>
@@ -206,9 +257,9 @@ export default function Transparencia() {
         <p>
           <strong>Comprovante do PIX:</strong> tem dados pessoais (LGPD), por isso o arquivo fica
           guardado com o banco comunitário e só a impressão digital dele (hash SHA-256) vai para a
-          blockchain. Para auditar, peça o PDF ao banco e calcule o hash. No Windows:
-          <code className="mx-1">Get-FileHash comprovante.pdf -Algorithm SHA256</code>. O resultado tem
-          que ser igual ao hash registrado.
+          blockchain. Para auditar, peça o PDF ao banco e use o verificador acima. No Windows, também dá
+          para calcular com <code className="mx-1">Get-FileHash comprovante.pdf -Algorithm SHA256</code>.
+          O resultado tem que ser igual ao hash registrado.
         </p>
       </section>
     </main>
