@@ -19,9 +19,10 @@ const MARISQUEIRA = 1;
 const COMERCIANTE = 2;
 const ZERO = BigInt(0);
 const OUTRO = "outro";
+const GATEWAY_IPFS = "https://ipfs.io/ipfs/";
 
 const eventoEntrega = parseAbiItem(
-  "event EntregaRegistrada(address indexed marisqueira, uint256 kg, uint256 valor, uint256 mes)"
+  "event EntregaRegistrada(address indexed marisqueira, uint256 kg, uint256 valor, uint256 mes, string comprovante)"
 );
 const eventoTransfer = parseAbiItem(
   "event Transfer(address indexed from, address indexed to, uint256 value)"
@@ -50,7 +51,12 @@ function curto(endereco: string) {
   return `${endereco.slice(0, 6)}…${endereco.slice(-4)}`;
 }
 
-type Entrega = { kg: bigint; valor: bigint };
+// CIDs de verdade comecam com "baf" (versao 1) ou "Qm" (versao 0)
+function ehCid(texto: string) {
+  return texto.startsWith("baf") || texto.startsWith("Qm");
+}
+
+type Entrega = { kg: bigint; valor: bigint; comprovante: string };
 type Movimento = { tipo: "entrada" | "saida"; outro: string; valor: bigint };
 
 export default function PainelMarisqueira() {
@@ -127,7 +133,13 @@ export default function PainelMarisqueira() {
       ]);
 
       setEntregas(
-        logsEntrega.map((l) => ({ kg: l.args.kg ?? ZERO, valor: l.args.valor ?? ZERO })).reverse()
+        logsEntrega
+          .map((l) => ({
+            kg: l.args.kg ?? ZERO,
+            valor: l.args.valor ?? ZERO,
+            comprovante: l.args.comprovante ?? "",
+          }))
+          .reverse()
       );
 
       // Extrato: junta entradas e saidas na ordem em que aconteceram
@@ -309,8 +321,20 @@ export default function PainelMarisqueira() {
         ) : (
           <ul className="space-y-1">
             {entregas.map((e, i) => (
-              <li key={i} className="flex justify-between text-sm">
+              <li key={i} className="flex items-center justify-between gap-2 text-sm">
                 <span>{e.kg.toString()} kg</span>
+                {ehCid(e.comprovante) ? (
+                  <a
+                    href={`${GATEWAY_IPFS}${e.comprovante}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                  >
+                    ver foto da pesagem
+                  </a>
+                ) : (
+                  <span className="opacity-60">sem foto</span>
+                )}
                 <span>+{formatar(e.valor)} SURU</span>
               </li>
             ))}
