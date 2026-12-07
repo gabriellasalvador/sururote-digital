@@ -13,7 +13,7 @@ import {
   useWriteContract,
 } from "wagmi";
 import { injected } from "wagmi/connectors";
-import { contrato, chainIdContrato } from "@/lib/contrato";
+import { contrato, chainIdContrato, blocoInicial } from "@/lib/contrato";
 
 const MARISQUEIRA = 1;
 const COMERCIANTE = 2;
@@ -124,7 +124,7 @@ export default function PainelMarisqueira() {
     if (!c || !address) return;
     async function carregar() {
       if (!c || !address) return;
-      const base = { address: contrato.address, fromBlock: ZERO } as const;
+      const base = { address: contrato.address, fromBlock: blocoInicial } as const;
       const [logsEntrega, logsEntrada, logsSaida, logsCadastro] = await Promise.all([
         c.getLogs({ ...base, event: eventoEntrega, args: { marisqueira: address } }),
         c.getLogs({ ...base, event: eventoTransfer, args: { to: address } }),

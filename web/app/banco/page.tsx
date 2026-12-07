@@ -13,7 +13,7 @@ import {
   useWriteContract,
 } from "wagmi";
 import { injected } from "wagmi/connectors";
-import { contrato, chainIdContrato } from "@/lib/contrato";
+import { contrato, chainIdContrato, blocoInicial } from "@/lib/contrato";
 
 const BANCO_ROLE = keccak256(toBytes("BANCO_ROLE"));
 const MARISQUEIRA = 1;
@@ -146,9 +146,9 @@ export default function PainelBanco() {
     async function carregar() {
       if (!c) return;
       const [logs, logsResgate, logsPagamento] = await Promise.all([
-        c.getLogs({ address: contrato.address, event: eventoCadastro, fromBlock: ZERO }),
-        c.getLogs({ address: contrato.address, event: eventoResgate, fromBlock: ZERO }),
-        c.getLogs({ address: contrato.address, event: eventoPagamento, fromBlock: ZERO }),
+        c.getLogs({ address: contrato.address, event: eventoCadastro, fromBlock: blocoInicial }),
+        c.getLogs({ address: contrato.address, event: eventoResgate, fromBlock: blocoInicial }),
+        c.getLogs({ address: contrato.address, event: eventoPagamento, fromBlock: blocoInicial }),
       ]);
       const contas = [...new Set(logs.map((l) => l.args.conta as `0x${string}`))];
       const mes = (await c.readContract({ ...contrato, functionName: "mesAtual" })) as bigint;

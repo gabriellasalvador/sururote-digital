@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { parseAbiItem } from "viem";
 import { usePublicClient, useReadContract } from "wagmi";
-import { contrato, chainIdContrato } from "@/lib/contrato";
+import { contrato, chainIdContrato, blocoInicial } from "@/lib/contrato";
 
 const ZERO = BigInt(0);
 const GATEWAY_IPFS = "https://ipfs.io/ipfs/";
@@ -86,9 +86,9 @@ export default function Transparencia() {
     async function carregar() {
       if (!c) return;
       const [logsEntrega, logsResgate, logsPagamento] = await Promise.all([
-        c.getLogs({ address: contrato.address, event: eventoEntrega, fromBlock: ZERO }),
-        c.getLogs({ address: contrato.address, event: eventoResgate, fromBlock: ZERO }),
-        c.getLogs({ address: contrato.address, event: eventoPagamento, fromBlock: ZERO }),
+        c.getLogs({ address: contrato.address, event: eventoEntrega, fromBlock: blocoInicial }),
+        c.getLogs({ address: contrato.address, event: eventoResgate, fromBlock: blocoInicial }),
+        c.getLogs({ address: contrato.address, event: eventoPagamento, fromBlock: blocoInicial }),
       ]);
 
       // id do resgate -> hash do comprovante do PIX

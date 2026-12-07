@@ -13,7 +13,7 @@ import {
   useWriteContract,
 } from "wagmi";
 import { injected } from "wagmi/connectors";
-import { contrato, chainIdContrato } from "@/lib/contrato";
+import { contrato, chainIdContrato, blocoInicial } from "@/lib/contrato";
 
 const COMERCIANTE = 2;
 const ZERO = BigInt(0);
@@ -97,9 +97,9 @@ export default function PainelComerciante() {
     async function carregar() {
       if (!c || !address) return;
       const [logsTransfer, logsResgate, logsPagamento] = await Promise.all([
-        c.getLogs({ address: contrato.address, event: eventoTransfer, args: { to: address }, fromBlock: ZERO }),
-        c.getLogs({ address: contrato.address, event: eventoResgate, args: { comerciante: address }, fromBlock: ZERO }),
-        c.getLogs({ address: contrato.address, event: eventoPagamento, fromBlock: ZERO }),
+        c.getLogs({ address: contrato.address, event: eventoTransfer, args: { to: address }, fromBlock: blocoInicial }),
+        c.getLogs({ address: contrato.address, event: eventoResgate, args: { comerciante: address }, fromBlock: blocoInicial }),
+        c.getLogs({ address: contrato.address, event: eventoPagamento, fromBlock: blocoInicial }),
       ]);
 
       // id do resgate -> hash do comprovante do PIX
