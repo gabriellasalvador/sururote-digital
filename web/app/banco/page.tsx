@@ -47,6 +47,27 @@ function curto(endereco: string) {
   return `${endereco.slice(0, 6)}…${endereco.slice(-4)}`;
 }
 
+// Apelidos dos membros: ficam SO no navegador do banco (localStorage), nunca na blockchain,
+// porque tudo o que vai para a blockchain e publico e nao pode ser apagado (LGPD).
+type Apelidos = Record<string, string>;
+const CHAVE_APELIDOS = `sururote-apelidos-${chainIdContrato}-${contrato.address.toLowerCase()}`;
+
+function lerApelidos(): Apelidos {
+  try {
+    return JSON.parse(localStorage.getItem(CHAVE_APELIDOS) ?? "{}") as Apelidos;
+  } catch {
+    return {};
+  }
+}
+
+function salvarApelidos(apelidos: Apelidos) {
+  try {
+    localStorage.setItem(CHAVE_APELIDOS, JSON.stringify(apelidos));
+  } catch {
+    // sem localStorage (modo privado, por exemplo): os nomes so nao ficam salvos
+  }
+}
+
 // SHA-256 de um arquivo, calculado no proprio navegador (o arquivo nao sai do computador)
 async function sha256DoArquivo(arquivo: File) {
   const conteudo = await arquivo.arrayBuffer();
@@ -140,6 +161,37 @@ export default function PainelBanco() {
   // ---------- Membros (eventos MembroCadastrado) e resgates a pagar ----------
   const [membros, setMembros] = useState<Membro[]>([]);
   const [pendentes, setPendentes] = useState<ResgatePendente[]>([]);
+
+  // ---------- Apelidos (so neste navegador) ----------
+  const [apelidos, setApelidos] = useState<Apelidos>({});
+  useEffect(() => {
+    setApelidos(lerApelidos());
+  }, []);
+
+  function definirApelido(conta: string, nome: string) {
+    const novos = { ...apelidos };
+    const limpo = nome.trim();
+    if (limpo) novos[conta.toLowerCase()] = limpo;
+    else delete novos[conta.toLowerCase()];
+    setApelidos(novos);
+    salvarApelidos(novos);
+  }
+
+  // "Dona Maria (0x105c…B246)" ou so "0x105c…B246" quando nao tem nome
+  function nomeDe(conta: string) {
+    const apelido = apelidos[conta.toLowerCase()];
+    return apelido ? `${apelido} (${curto(conta)})` : curto(conta);
+  }
+
+  function editarApelido(conta: string) {
+    const atual = apelidos[conta.toLowerCase()] ?? "";
+    const nome = window.prompt(
+      `Nome para ${curto(conta)} (fica salvo só neste navegador). Deixe vazio para apagar.`,
+      atual
+    );
+    if (nome !== null) definirApelido(conta, nome);
+  }
+
   useEffect(() => {
     const c = cliente;
     if (!c) return;
@@ -189,6 +241,7 @@ export default function PainelBanco() {
 
   // ---------- Campos dos formularios ----------
   const [novoEndereco, setNovoEndereco] = useState("");
+  const [novoNome, setNovoNome] = useState("");
   const [novoTipo, setNovoTipo] = useState(MARISQUEIRA);
   const [marisqueiraEscolhida, setMarisqueiraEscolhida] = useState("");
   const [kgTexto, setKgTexto] = useState("");
@@ -354,7 +407,7 @@ export default function PainelBanco() {
           <option value="">Escolha a marisqueira</option>
           {marisqueiras.map((m) => (
             <option key={m.conta} value={m.conta} disabled={m.suspenso}>
-              {curto(m.conta)} {m.suspenso ? "(suspensa)" : ""}
+              {nomeDe(m.conta)} {m.suspenso ? "(suspensa)" : ""}
             </option>
           ))}
         </select>
@@ -411,7 +464,7 @@ export default function PainelBanco() {
               {pendentes.map((r) => (
                 <li key={r.id.toString()} className="flex justify-between text-sm">
                   <span>
-                    #{r.id.toString()} · Comerciante {curto(r.comerciante)} · {formatar(r.valor)} SURU
+                    #{r.id.toString()} · Comerciante {nomeDe(r.comerciante)} · {formatar(r.valor)} SURU
                   </span>
                   <span>
                     pagar <strong>R$ {formatar(r.liquido)}</strong>
@@ -427,7 +480,7 @@ export default function PainelBanco() {
               <option value="">Qual resgate você já pagou?</option>
               {pendentes.map((r) => (
                 <option key={r.id.toString()} value={r.id.toString()}>
-                  #{r.id.toString()} · R$ {formatar(r.liquido)} para {curto(r.comerciante)}
+                  #{r.id.toString()} · R$ {formatar(r.liquido)} para {nomeDe(r.comerciante)}
                 </option>
               ))}
             </select>
@@ -465,6 +518,16 @@ export default function PainelBanco() {
           value={novoEndereco}
           onChange={(e) => setNovoEndereco(e.target.value.trim())}
         />
+        <input
+          className="w-full rounded border bg-transparent p-2"
+          placeholder="Nome da pessoa (opcional). Ex.: Dona Maria"
+          value={novoNome}
+          onChange={(e) => setNovoNome(e.target.value)}
+        />
+        <p className="text-xs opacity-70">
+          O nome fica salvo só neste navegador, para o banco se organizar. Na blockchain, que é
+          pública, vai apenas o endereço da carteira.
+        </p>
         <select
           className="w-full rounded border bg-transparent p-2"
           value={novoTipo}
@@ -479,9 +542,15 @@ export default function PainelBanco() {
         <button
           className="rounded bg-green-700 px-4 py-2 text-white disabled:opacity-50"
           disabled={!isAddress(novoEndereco) || ocupado}
-          onClick={() =>
-            enviar("cadastrarMembro", [novoEndereco, novoTipo], "Membro cadastrado!")
-          }
+          onClick={() => {
+            if (novoNome.trim()) definirApelido(novoEndereco, novoNome);
+            enviar(
+              "cadastrarMembro",
+              [novoEndereco, novoTipo],
+              novoNome.trim() ? `${novoNome.trim()} cadastrada(o)!` : "Membro cadastrado!"
+            );
+            setNovoNome("");
+          }}
         >
           Cadastrar
         </button>
@@ -497,25 +566,33 @@ export default function PainelBanco() {
             {membros.map((m) => (
               <li key={m.conta} className="flex items-center justify-between gap-2 text-sm">
                 <span>
-                  {curto(m.conta)} · {m.tipo === MARISQUEIRA ? "Marisqueira" : "Comerciante"}
+                  {nomeDe(m.conta)} · {m.tipo === MARISQUEIRA ? "Marisqueira" : "Comerciante"}
                   {m.tipo === MARISQUEIRA && ` · ${m.kgNoMes.toString()} kg no mês`}
                   {" · "}
                   {formatar(m.saldo)} SURU
                   {m.suspenso && <strong className="text-red-600"> · suspenso</strong>}
                 </span>
-                <button
-                  className="rounded border px-2 py-1 disabled:opacity-50"
-                  disabled={ocupado}
-                  onClick={() =>
-                    enviar(
-                      "definirSuspensao",
-                      [m.conta, !m.suspenso],
-                      m.suspenso ? "Membro reativado!" : "Membro suspenso!"
-                    )
-                  }
-                >
-                  {m.suspenso ? "Reativar" : "Suspender"}
-                </button>
+                <span className="flex shrink-0 gap-2">
+                  <button
+                    className="rounded border px-2 py-1"
+                    onClick={() => editarApelido(m.conta)}
+                  >
+                    {apelidos[m.conta.toLowerCase()] ? "Editar nome" : "Dar nome"}
+                  </button>
+                  <button
+                    className="rounded border px-2 py-1 disabled:opacity-50"
+                    disabled={ocupado}
+                    onClick={() =>
+                      enviar(
+                        "definirSuspensao",
+                        [m.conta, !m.suspenso],
+                        m.suspenso ? "Membro reativado!" : "Membro suspenso!"
+                      )
+                    }
+                  >
+                    {m.suspenso ? "Reativar" : "Suspender"}
+                  </button>
+                </span>
               </li>
             ))}
           </ul>
@@ -620,4 +697,4 @@ function mensagemErro(erro: unknown) {
   // "...reverted with the following reason: limite mensal excedido" -> "limite mensal excedido"
   const motivo = texto.split("reason:")[1];
   return motivo ? `O contrato recusou: ${motivo.trim()}` : texto;
-}
+}
