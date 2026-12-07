@@ -697,4 +697,4 @@ function mensagemErro(erro: unknown) {
   // "...reverted with the following reason: limite mensal excedido" -> "limite mensal excedido"
   const motivo = texto.split("reason:")[1];
   return motivo ? `O contrato recusou: ${motivo.trim()}` : texto;
-}
+}
